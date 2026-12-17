@@ -1,14 +1,14 @@
 import { EvmClientManager, EvmToken, RampDirection, sanitizeRpcErrorMessage } from "@vortexfi/shared";
 import httpStatus from "http-status";
 import { Op, type Transaction } from "sequelize";
-import { BaseError, erc20Abi, isAddress, parseUnits } from "viem";
+import { BaseError, erc20Abi, isAddress } from "viem";
 import sequelize from "../../../../../../config/database";
 import logger from "../../../../../../config/logger";
 import { RAMP_START_EXPIRATION_TIME_SECONDS } from "../../../../../../constants/constants";
 import RampState from "../../../../../../models/rampState.model";
 import { APIError } from "../../../../../errors/api-error";
 import { validateOfframpQuote } from "../../core/offramp-validation";
-import { isBaseUsdcRobinhoodRoute, STOCK_USDC_MIN_BUY } from "../../core/robinhood-stocks";
+import { isBaseUsdcRobinhoodRoute, isQuotedStockBuyAmount } from "../../core/robinhood-stocks";
 import type { RegisterCtx, RegistrationResult } from "../../core/types";
 import type { StockPermitSourceMetadata } from "./simulation";
 import { stockSourcePin } from "./source";
@@ -96,7 +96,7 @@ async function assertBuyerCanPay(
   readBalance: ReadUsdcBalance
 ): Promise<void> {
   const amountRaw = BigInt(ctx.metadata.amountRaw);
-  if (amountRaw < parseUnits(STOCK_USDC_MIN_BUY, 6) || amountRaw !== parseUnits(String(ctx.quote.inputAmount), 6)) {
+  if (!isQuotedStockBuyAmount(amountRaw, String(ctx.quote.inputAmount))) {
     throw new APIError({ isPublic: true, message: "This quote is invalid. Please request a new quote.", status: 400 });
   }
   let balance: bigint;

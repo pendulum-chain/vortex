@@ -49,6 +49,7 @@ import {
 import { assertEvmFundingNativeBalance, getEvmFundingAccount, runSerializedEvmFundingOperation } from "../../core/evm-funding";
 import { type EvmDestinationGasQuote, getBlockMetadata, getBlockState, getFlowMetadata } from "../../core/metadata";
 import { getNativePrefunding } from "../../core/prepare";
+import { isBaseUsdcRobinhoodRoute, isQuotedStockBuyAmount } from "../../core/robinhood-stocks";
 import { AssethubOfframpSourceContext, type AssethubOfframpSourceRegistrationFacts } from "../assethub-offramp-source";
 import { EvmOfframpSourceContext, EvmOfframpSourceMetadata } from "../evm-offramp-source/simulation";
 import { StockPermitSourceContext } from "../stock-permit-source/simulation";
@@ -260,7 +261,7 @@ export class FundEphemeralExecutor extends BasePhaseHandler {
   ): Promise<void> {
     const blocks = getFlowMetadata(quote.metadata).blocks;
     if (blocks[StockPermitSourceContext.key]) {
-      await this.assertStockSellerCanCover(state, signal);
+      await this.assertStockSellerCanCover(state, quote, signal);
       return;
     }
     if (
@@ -311,11 +312,21 @@ export class FundEphemeralExecutor extends BasePhaseHandler {
    * happen. A short balance waits, since the seller can bring the tokens back while the permit lives. Past its deadline the
    * permit can never be used, so the ramp ends here, with no funds moved and no funding gas spent.
    */
-  private async assertStockSellerCanCover(state: RampState, signal?: AbortSignal): Promise<void> {
+  private async assertStockSellerCanCover(state: RampState, quote: QuoteTicket, signal?: AbortSignal): Promise<void> {
     const { amountRaw, isNoPermitFallback, owner, token } = getBlockState<StockPermitSourceState>(
       state.state,
       StockPermitSourceContext
     );
+    // Registration refuses such a buy too, but one registered before that check existed still reaches funding.
+    if (
+      quote.rampType === RampDirection.BUY &&
+      isBaseUsdcRobinhoodRoute(quote) &&
+      !isQuotedStockBuyAmount(BigInt(amountRaw), String(quote.inputAmount))
+    ) {
+      const message = `StockPermitSource: the buy moves ${amountRaw} raw USDC, not the ${quote.inputAmount} USDC quoted`;
+      // On the one-transfer fallback the buyer may already have sent it to the ephemeral: that needs an operator.
+      throw isNoPermitFallback ? this.createReconciliationRequiredError(message) : this.createUnrecoverableError(message);
+    }
     const { address, network } = stockSourcePin(token);
     try {
       if (isNoPermitFallback) {
