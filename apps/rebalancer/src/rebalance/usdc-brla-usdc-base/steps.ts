@@ -1,5 +1,6 @@
 import {
   AveniaPaymentMethod,
+  type AveniaWalletQualification,
   BrlaApiService,
   BrlaCurrency,
   checkEvmBalancePeriodically,
@@ -14,7 +15,8 @@ import {
   getRoute,
   getStatusAxelarScan,
   multiplyByPowerOfTen,
-  Networks
+  Networks,
+  selfCustodyWalletQualification
 } from "@vortexfi/shared";
 import Big from "big.js";
 import { encodeFunctionData, erc20Abi, type PublicClient } from "viem";
@@ -623,6 +625,19 @@ export async function fetchBlindpayShadowQuoteUsdc(brlaAmountDecimal: Big): Prom
   return outputUsdcRaw;
 }
 
+/**
+ * Avenia rejects a payout to a raw wallet address unless the ticket says who owns the wallet. The
+ * rebalancer only pays out from the main account to the company's own wallets, so the counterparty is
+ * the main account holder itself.
+ */
+async function ownWalletQualification(brlaApiService: BrlaApiService): Promise<AveniaWalletQualification> {
+  const mainAccount = await brlaApiService.getMainAccountInfo();
+  if (!mainAccount?.accountInfo) {
+    throw new Error("Avenia main account info unavailable: cannot qualify the payout wallet");
+  }
+  return selfCustodyWalletQualification(mainAccount.accountInfo);
+}
+
 export async function aveniaTransferBrlaToPolygon(brlaAmountDecimal: Big): Promise<string> {
   console.log(`Requesting Avenia to transfer ${brlaAmountDecimal.toFixed(4)} BRLA from internal balance to Polygon...`);
 
@@ -642,7 +657,8 @@ export async function aveniaTransferBrlaToPolygon(brlaAmountDecimal: Big): Promi
     quoteToken: quote.quoteToken,
     ticketBlockchainOutput: {
       walletAddress: polygonAddress,
-      walletChain: AveniaPaymentMethod.POLYGON
+      walletChain: AveniaPaymentMethod.POLYGON,
+      ...(await ownWalletQualification(brlaApiService))
     }
   });
   console.log(`Avenia transfer ticket created: ${ticket.id}`);
@@ -932,7 +948,8 @@ export async function aveniaCreateSwapToUsdcBaseTicket(
     quoteToken: quote.quoteToken,
     ticketBlockchainOutput: {
       walletAddress: baseReceiverAddress,
-      walletChain: AveniaPaymentMethod.BASE
+      walletChain: AveniaPaymentMethod.BASE,
+      ...(await ownWalletQualification(brlaApiService))
     }
   });
   console.log(`Avenia swap ticket created: ${ticket.id}`);

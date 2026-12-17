@@ -267,6 +267,15 @@ describe("BRL onramp direct corridor (pix → BRLA on Base)", () => {
       // The full Avenia mint flow ran (recovery shortcut not taken) and the
       // destination received exactly the quoted BRLA per the fake ledger.
       expect(world.brla.pixOutputTickets.length).toBe(pixOutBefore + 1);
+      // Avenia rejects a raw-address payout without the wallet qualification: the ephemeral is
+      // declared as the subaccount holder's own self-custodied wallet in their tax residence.
+      expect(world.brla.pixOutputTickets.at(-1)?.ticketBlockchainOutput).toEqual({
+        counterpartyCountry: "BR",
+        counterpartyName: "TEST USER",
+        isSelfCustody: true,
+        walletAddress: setup.ephemeral.address,
+        walletChain: "BASE"
+      });
       expect(submissionsOf(setup.signedTransfer)).toBe(1);
       expect(world.evm.erc20Balance(Networks.Base, BRLA_ON_BASE, setup.destination)).toBe(setup.amountRaw);
     },

@@ -1,3 +1,6 @@
+import { toIsoAlpha2 } from "../../helpers/countryCodes";
+import { AveniaAccountType, type AveniaSubaccountAccountInfo, type AveniaWalletQualification } from "./types";
+
 export function verifyReferenceLabel(referenceLabel: string, memo: string): boolean {
   return referenceLabel === memo;
 }
@@ -109,4 +112,38 @@ export function isValidCpf(cpf: string): boolean {
   if (mod11CheckDigit(digits, CPF_FIRST_WEIGHTS) !== parseInt(digits[9], 10)) return false;
   if (mod11CheckDigit(digits, CPF_SECOND_WEIGHTS) !== parseInt(digits[10], 10)) return false;
   return true;
+}
+
+const COUNTERPARTY_NAME_MAX_LENGTH = 100;
+
+/**
+ * Wallet qualification for a ticket that pays out to a wallet the Avenia account holder controls
+ * itself: a ramp's ephemeral (its key is created in the user's browser and the user presigns its
+ * transactions) or one of the company's own treasury wallets. The counterparty is therefore the
+ * account holder, the wallet is self-custodied, and its country is the holder's tax residence.
+ */
+export function selfCustodyWalletQualification(
+  account: Pick<AveniaSubaccountAccountInfo, "accountType" | "countryTaxResidence" | "fullName" | "name">
+): AveniaWalletQualification {
+  // Avenia leaves `name` empty on some accounts (the main company account among them) and fills `fullName`.
+  const counterpartyName = (account.fullName || account.name || "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, COUNTERPARTY_NAME_MAX_LENGTH)
+    .trim();
+  if (!counterpartyName) {
+    throw new Error("Avenia account has no name to declare as the wallet counterparty");
+  }
+  const counterpartyCountry = toIsoAlpha2(account.countryTaxResidence);
+  if (!counterpartyCountry) {
+    throw new Error(`Avenia account tax residence '${account.countryTaxResidence}' is not an ISO 3166-1 country code`);
+  }
+
+  return {
+    counterpartyCountry,
+    counterpartyName,
+    isSelfCustody: true,
+    // Required abroad for a company and rejected for an individual. The wallet is the company's own.
+    ...(counterpartyCountry !== "BR" && account.accountType === AveniaAccountType.COMPANY ? { isSameEconomicGroup: true } : {})
+  };
 }

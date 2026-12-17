@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { isValidCnpj, isValidCpf, normalizeTaxId } from "./helpers";
+import { toIsoAlpha2 } from "../../helpers/countryCodes";
+import { isValidCnpj, isValidCpf, normalizeTaxId, selfCustodyWalletQualification } from "./helpers";
+import { AveniaAccountType } from "./types";
 
 describe("isValidCpf", () => {
   it("accepts a checksum-valid CPF in digits-only and formatted form", () => {
@@ -66,5 +68,75 @@ describe("normalizeTaxId", () => {
     expect(normalizeTaxId("529.982.247-25")).toBe("52998224725");
     expect(normalizeTaxId("12.345.678/0001-95")).toBe("12345678000195");
     expect(normalizeTaxId("52998224725")).toBe("52998224725");
+  });
+});
+
+describe("toIsoAlpha2", () => {
+  it("maps alpha-3 tax residences Avenia reports to alpha-2", () => {
+    expect(toIsoAlpha2("BRA")).toBe("BR");
+    expect(toIsoAlpha2("GBR")).toBe("GB");
+    expect(toIsoAlpha2("USA")).toBe("US");
+    expect(toIsoAlpha2("DEU")).toBe("DE");
+    expect(toIsoAlpha2("ARG")).toBe("AR");
+  });
+
+  it("accepts alpha-2 and any case, rejects unknown codes", () => {
+    expect(toIsoAlpha2("br")).toBe("BR");
+    expect(toIsoAlpha2(" bra ")).toBe("BR");
+    expect(toIsoAlpha2("XYZ")).toBeUndefined();
+    expect(toIsoAlpha2("ZZ")).toBeUndefined();
+    expect(toIsoAlpha2("")).toBeUndefined();
+    expect(toIsoAlpha2(undefined)).toBeUndefined();
+  });
+});
+
+describe("selfCustodyWalletQualification", () => {
+  it("declares a Brazilian individual's own wallet as domestic self-custody", () => {
+    expect(
+      selfCustodyWalletQualification({
+        accountType: AveniaAccountType.INDIVIDUAL,
+        countryTaxResidence: "BRA",
+        fullName: "FABIO EXAMPLE",
+        name: "FABIO EXAMPLE"
+      })
+    ).toEqual({ counterpartyCountry: "BR", counterpartyName: "FABIO EXAMPLE", isSelfCustody: true });
+  });
+
+  it("uses fullName when name is empty and marks a foreign company's own wallet as same economic group", () => {
+    expect(
+      selfCustodyWalletQualification({
+        accountType: AveniaAccountType.COMPANY,
+        countryTaxResidence: "GBR",
+        fullName: "Example Ltd",
+        name: ""
+      })
+    ).toEqual({ counterpartyCountry: "GB", counterpartyName: "Example Ltd", isSameEconomicGroup: true, isSelfCustody: true });
+  });
+
+  it("never sends isSameEconomicGroup for an individual abroad", () => {
+    expect(
+      selfCustodyWalletQualification({
+        accountType: AveniaAccountType.INDIVIDUAL,
+        countryTaxResidence: "USA",
+        fullName: "Jane Doe",
+        name: "Jane Doe"
+      })
+    ).toEqual({ counterpartyCountry: "US", counterpartyName: "Jane Doe", isSelfCustody: true });
+  });
+
+  it("strips control characters and caps the name at 100 characters", () => {
+    const result = selfCustodyWalletQualification({
+      accountType: AveniaAccountType.INDIVIDUAL,
+      countryTaxResidence: "BRA",
+      fullName: `A\u0007${"B".repeat(150)}`,
+      name: ""
+    });
+    expect(result.counterpartyName).toBe(`A${"B".repeat(99)}`);
+  });
+
+  it("refuses an account without a name or with an unknown country", () => {
+    const base = { accountType: AveniaAccountType.INDIVIDUAL, countryTaxResidence: "BRA", fullName: "X", name: "X" };
+    expect(() => selfCustodyWalletQualification({ ...base, fullName: "  ", name: "" })).toThrow(/no name/);
+    expect(() => selfCustodyWalletQualification({ ...base, countryTaxResidence: "" })).toThrow(/not an ISO 3166-1/);
   });
 });

@@ -106,7 +106,7 @@ describe("Base-USDC stocks: real executors, simulated chain/providers", () => {
     expect(r.status, `${path}: ${await r.clone().text()}`).toBeLessThan(300);
     return r.json();
   }
-  async function setup(direction: RampDirection, { funded = true, refund = false, late = false } = {}) {
+  async function setup(direction: RampDirection, { refund = false, late = false } = {}) {
     const owner = privateKeyToAccount(generatePrivateKey()),
       secret = generatePrivateKey(),
       ephemeral = privateKeyToAccount(secret),
@@ -117,7 +117,7 @@ describe("Base-USDC stocks: real executors, simulated chain/providers", () => {
       sourceToken = direction === RampDirection.BUY ? USDC : STOCK;
     world.evm.setNativeBalance(Networks.Base, owner.address, 0n);
     world.evm.setNativeBalance(Networks.Robinhood, owner.address, 0n);
-    world.evm.setErc20Balance(sourceNetwork, sourceToken, owner.address, funded ? raw : 0n);
+    world.evm.setErc20Balance(sourceNetwork, sourceToken, owner.address, raw);
     const q = await post("/v1/quotes", {
       rampType: direction,
       from: direction === RampDirection.BUY ? Networks.Base : Networks.Robinhood,
@@ -287,8 +287,9 @@ describe("Base-USDC stocks: real executors, simulated chain/providers", () => {
       expect(args).toEqual([getEvmFundingAccount(Networks.Base).address, maxUint256]);
     }
   );
+  // Registration refuses a short wallet, so the balance drops after it here.
   it("waits for a partial USDC balance before spending any sponsored gas, then resumes once", async () => {
-    const x = await setup(RampDirection.BUY, { funded: false });
+    const x = await setup(RampDirection.BUY);
     world.evm.setErc20Balance(Networks.Base, USDC, x.owner.address, x.raw / 2n);
     await post("/v1/ramp/start", { rampId: x.rampId }, x.userId);
     const paused = await settle(x.rampId);
