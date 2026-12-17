@@ -179,18 +179,24 @@ export class FakeBrla {
   readonly pixOutputTickets: Array<{ id: string; ticketBlockchainOutput?: Record<string, unknown> }> = [];
   /** The BRL amount of every payout quote requested. */
   readonly payoutQuoteAmounts: string[] = [];
+  /** The parameters of every pay-in quote, by the quote token issued for it. */
+  readonly payInQuotes = new Map<string, { inputAmount: string; outputPurposeCode?: string }>();
   private counter = 0;
 
   private readonly impl = {
-    createPayInQuote: async (quoteParams: { inputAmount: string }) => ({
-      appliedFees: [],
-      basePrice: "1",
-      inputAmount: quoteParams.inputAmount,
-      inputCurrency: "BRL",
-      inputPaymentMethod: "PIX",
-      outputAmount: (Number(quoteParams.inputAmount) * this.payInRate).toString(),
-      quoteToken: `payin-quote-token-${++this.counter}`
-    }),
+    createPayInQuote: async (quoteParams: { inputAmount: string; outputPurposeCode?: string }) => {
+      const quoteToken = `payin-quote-token-${++this.counter}`;
+      this.payInQuotes.set(quoteToken, quoteParams);
+      return {
+        appliedFees: [],
+        basePrice: "1",
+        inputAmount: quoteParams.inputAmount,
+        inputCurrency: "BRL",
+        inputPaymentMethod: "PIX",
+        outputAmount: (Number(quoteParams.inputAmount) * this.payInRate).toString(),
+        quoteToken
+      };
+    },
     createPayOutQuote: async (quoteParams: { outputAmount: string }) => {
       this.payoutQuoteAmounts.push(quoteParams.outputAmount);
       this.onPayOutQuote?.();
@@ -214,6 +220,7 @@ export class FakeBrla {
       return ticket;
     },
     createPixOutputTicket: async (payload?: {
+      quoteToken?: string;
       ticketBlockchainOutput?: Record<string, unknown> & { walletAddress?: string };
     }) => {
       const output = payload?.ticketBlockchainOutput;
@@ -230,6 +237,15 @@ export class FakeBrla {
               error: `InvalidFieldError: ticketBlockchainOutput.${missing} is invalid`,
               extraInfo: `${missing} is required for a complete qualification`
             }),
+            status: 400
+          });
+        }
+        // Like Avenia: a payout to a wallet outside Brazil is international and needs a purpose code on its quote.
+        if (output.counterpartyCountry !== "BR" && !this.payInQuotes.get(payload?.quoteToken ?? "")?.outputPurposeCode) {
+          throw new BrlaApiError({
+            endpoint: "/v2/account/tickets",
+            method: "POST",
+            responseBody: JSON.stringify({ error: "outputPurposeCode is required for an international payout" }),
             status: 400
           });
         }
