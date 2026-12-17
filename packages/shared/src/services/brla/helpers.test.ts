@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { toIsoAlpha2 } from "../../helpers/countryCodes";
-import { isValidCnpj, isValidCpf, normalizeTaxId, selfCustodyWalletQualification } from "./helpers";
+import {
+  AVENIA_SELF_TRANSFER_PURPOSE_CODE,
+  isValidCnpj,
+  isValidCpf,
+  normalizeTaxId,
+  payoutPurposeCode,
+  selfCustodyWalletQualification
+} from "./helpers";
 import { AveniaAccountType } from "./types";
 
 describe("isValidCpf", () => {
@@ -138,5 +145,16 @@ describe("selfCustodyWalletQualification", () => {
     const base = { accountType: AveniaAccountType.INDIVIDUAL, countryTaxResidence: "BRA", fullName: "X", name: "X" };
     expect(() => selfCustodyWalletQualification({ ...base, fullName: "  ", name: "" })).toThrow(/no name/);
     expect(() => selfCustodyWalletQualification({ ...base, countryTaxResidence: "" })).toThrow(/not an ISO 3166-1/);
+  });
+});
+
+describe("payoutPurposeCode", () => {
+  it("sends no code for a payout to a wallet in Brazil, which Avenia treats as domestic", () => {
+    expect(payoutPurposeCode({ counterpartyCountry: "BR" })).toBeUndefined();
+  });
+
+  it("sends the same-person transfer code for a wallet abroad", () => {
+    expect(AVENIA_SELF_TRANSFER_PURPOSE_CODE).toBe("67995");
+    expect(payoutPurposeCode({ counterpartyCountry: "GB" })).toBe(AVENIA_SELF_TRANSFER_PURPOSE_CODE);
   });
 });

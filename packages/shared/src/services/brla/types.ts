@@ -79,6 +79,8 @@ export interface PayInQuoteParams {
   inputThirdParty: boolean;
   outputThirdParty: boolean;
   subAccountId?: string;
+  /** Required by Avenia when the payout wallet's counterpartyCountry is not BR. See payoutPurposeCode(). */
+  outputPurposeCode?: string;
 }
 
 export enum BlockchainSendMethod {
@@ -99,6 +101,8 @@ export interface OnchainSwapQuoteParams {
   inputAmount: string;
   outputCurrency: BrlaCurrency;
   outputPaymentMethod?: AveniaPaymentMethod;
+  /** Required by Avenia when the payout wallet's counterpartyCountry is not BR. See payoutPurposeCode(). */
+  outputPurposeCode?: string;
 }
 
 export enum AveniaTicketStatus {
