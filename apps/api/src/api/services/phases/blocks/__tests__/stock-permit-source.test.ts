@@ -24,6 +24,7 @@ import {
   parseAbi
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import logger from "../../../../../config/logger";
 import RampState from "../../../../../models/rampState.model";
 import { installFakeFinancialJournal } from "../../../../../test-utils/fake-financial-journal";
 import { installFakeChainIdRpc } from "../../../../../test-utils/fake-world/fake-evm";
@@ -759,5 +760,77 @@ describe("StockPermitSource registration", () => {
 
   it("keeps the seller as the permit owner", async () => {
     expect(await register(owner.address)).toEqual({ facts: { owner: owner.address } });
+  });
+});
+
+describe("StockPermitSource registration of a Base USDC buy", () => {
+  const QUOTED_RAW = 100_000_000n;
+
+  function registerBuy({
+    amountRaw = QUOTED_RAW.toString(),
+    inputAmount = "100",
+    readBalance = async () => QUOTED_RAW
+  }: { amountRaw?: string; inputAmount?: string; readBalance?: (owner: `0x${string}`) => Promise<bigint> } = {}) {
+    spyOn(RampState, "findOne").mockResolvedValue(null);
+    spyOn(RampState, "count").mockResolvedValue(0 as never);
+    return registerStockPermitSource(
+      {
+        authenticatedUser: { id: "user" },
+        input: { destinationAddress: owner.address, walletAddress: owner.address },
+        metadata: { ...metadata, amountRaw, network: Networks.Base, token: EvmToken.USDC },
+        quote: {
+          from: Networks.Base,
+          inputAmount,
+          inputCurrency: EvmToken.USDC,
+          outputCurrency: NVDA,
+          rampType: RampDirection.BUY,
+          to: Networks.Robinhood
+        } as never,
+        signingAccounts: []
+      },
+      readBalance
+    );
+  }
+
+  it("registers a buyer whose wallet holds the quoted USDC", async () => {
+    const readBalance = mock(async () => QUOTED_RAW);
+
+    expect(await registerBuy({ readBalance })).toEqual({ facts: { owner: owner.address } });
+    expect(readBalance).toHaveBeenCalledWith(owner.address);
+  });
+
+  it("refuses a buyer whose wallet holds less than the quoted USDC", async () => {
+    await expect(registerBuy({ readBalance: async () => QUOTED_RAW - 1n })).rejects.toMatchObject({
+      message: "The wallet holds less USDC than this order needs.",
+      status: 400
+    });
+  });
+
+  it.each([
+    ["moves no USDC", { amountRaw: "0" }],
+    ["moves less than the quoted input", { amountRaw: "99999999" }],
+    ["moves more than the quoted input", { amountRaw: "100000001" }],
+    ["matches a quoted input below the buy minimum", { amountRaw: "9999999", inputAmount: "9.999999" }]
+  ])("refuses a quote whose permit %s, before reading the wallet", async (_label, quote) => {
+    const readBalance = mock(async () => QUOTED_RAW);
+
+    await expect(registerBuy({ ...quote, readBalance })).rejects.toMatchObject({
+      message: "This quote is invalid. Please request a new quote.",
+      status: 400
+    });
+    expect(readBalance).not.toHaveBeenCalled();
+  });
+
+  it("lets the buyer through when the balance cannot be read, as fundEphemeral checks it again", async () => {
+    const warn = spyOn(logger, "warn");
+
+    expect(
+      await registerBuy({
+        readBalance: async () => {
+          throw new Error("rpc down");
+        }
+      })
+    ).toEqual({ facts: { owner: owner.address } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("rpc down"));
   });
 });

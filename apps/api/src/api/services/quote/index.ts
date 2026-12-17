@@ -35,7 +35,8 @@ import {
   isRobinhoodRoute,
   isStockQuoteUnavailableError,
   isStockSymbol,
-  STOCK_TOKEN_DECIMALS
+  STOCK_TOKEN_DECIMALS,
+  STOCK_USDC_MIN_BUY
 } from "../phases/blocks/core/robinhood-stocks";
 import { BaseRampService } from "../ramp/base.service";
 import { createLowLiquidityQuoteError, isLowLiquidityQuoteError } from "./core/errors";
@@ -405,10 +406,10 @@ async function assertStockRouteQuotable(
 
   if (isBaseUsdcRobinhoodRoute(request) && request.rampType === RampDirection.BUY) {
     const usdc = new Big(request.inputAmount);
-    if (usdc.lt(10) || usdc.gt(1_000_000) || !usdc.round(6, Big.roundDown).eq(usdc)) {
+    if (usdc.lt(STOCK_USDC_MIN_BUY) || usdc.gt(1_000_000) || !usdc.round(6, Big.roundDown).eq(usdc)) {
       throw new APIError({
         isPublic: true,
-        message: "USDC amount must be between 10 and 1000000 with at most 6 decimals",
+        message: `USDC amount must be between ${STOCK_USDC_MIN_BUY} and 1000000 with at most 6 decimals`,
         status: 400
       });
     }

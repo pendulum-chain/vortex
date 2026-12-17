@@ -115,6 +115,9 @@ export const ROBINHOOD_STOCKS: Record<StockSymbol, StockPin> = {
 export const STOCK_TOKEN_DECIMALS = 18;
 export const ROBINHOOD_USDG_ADDRESS = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 export const ROBINHOOD_UNISWAP_FACTORY = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
+/** The smallest Base USDC stock buy a quote accepts, and so the smallest USDC permit a buy may ask for. */
+export const STOCK_USDC_MIN_BUY = "10";
+
 export const ROBINHOOD_UNISWAP_QUOTER_V2 = "0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7";
 export const ROBINHOOD_UNISWAP_SWAP_ROUTER_02 = "0xcaf681a66d020601342297493863e78c959e5cb2";
 
