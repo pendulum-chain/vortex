@@ -23,6 +23,12 @@ export function stockSettlementSubsidyCapUsd(inputUsd: Big): Big {
   return ceiling.gt(MAX_FINAL_SETTLEMENT_SUBSIDY_USD) ? ceiling : new Big(MAX_FINAL_SETTLEMENT_SUBSIDY_USD);
 }
 
+/** The largest cap `stockSettlementSubsidyCapUsd` can return. */
+export function stockSettlementSubsidyCeilingUsd(): Big {
+  const max = new Big(config.stocks.settlementSubsidyMaxUsd);
+  return max.gt(MAX_FINAL_SETTLEMENT_SUBSIDY_USD) ? max : new Big(MAX_FINAL_SETTLEMENT_SUBSIDY_USD);
+}
+
 /** Pass-through. Records the exact amount promised and how much Vortex may spend to deliver it. */
 export async function simulateStockSettlement<Token extends StockSymbol>(
   token: Token,

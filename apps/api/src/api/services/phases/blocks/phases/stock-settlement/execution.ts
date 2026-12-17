@@ -1,4 +1,4 @@
-import { EvmClientManager, Networks, type RampPhase } from "@vortexfi/shared";
+import { AMM_MINIMUM_OUTPUT_HARD_MARGIN, EvmClientManager, Networks, type RampPhase } from "@vortexfi/shared";
 import Big from "big.js";
 import { encodeFunctionData, erc20Abi, formatUnits, keccak256, parseUnits } from "viem";
 import logger from "../../../../../../config/logger";
@@ -28,10 +28,12 @@ import {
 import { UNISWAP_APPROVE_GAS_LIMIT, UNISWAP_SWAP_GAS_LIMIT } from "../uniswap-v3-fixed-swap/contract";
 import { classifyStockRouteFailure, stockSwapSentOutsideApi } from "../uniswap-v3-fixed-swap/route";
 import { stockSettlementQuoterAbi, stockSettlementRouterAbi } from "./contract";
-import { StockSettlementContext } from "./simulation";
+import { StockSettlementContext, stockSettlementSubsidyCeilingUsd } from "./simulation";
 
 const USDG_DECIMALS = 6;
 const NO_PRICE_LIMIT = 0n;
+/** A swap the API priced fills at least its hard minimum. Twice that margin, so rounding never trips an honest one. */
+const MAX_TOP_UP_SHARE = new Big(AMM_MINIMUM_OUTPUT_HARD_MARGIN).mul(2);
 
 interface Receipt {
   status: "success" | "reverted";
@@ -117,7 +119,10 @@ export class StockSettlementExecutor extends BasePhaseHandler {
     try {
       const quote = await QuoteTicket.findByPk(state.quoteId);
       if (!quote) throw new Error("the quote is missing");
-      const { amountRaw, maxSubsidyUsd, token } = getBlockMetadata(quote.metadata, StockSettlementContext);
+      const { amountRaw, maxSubsidyUsd: quotedCapUsd, token } = getBlockMetadata(quote.metadata, StockSettlementContext);
+      // A persisted cap is trusted no further than the largest one a quote can compute.
+      const ceilingUsd = stockSettlementSubsidyCeilingUsd();
+      const maxSubsidyUsd = new Big(quotedCapUsd).gt(ceilingUsd) ? ceilingUsd.toFixed(2) : quotedCapUsd;
       const ephemeral = state.state.evmEphemeralAddress as `0x${string}` | undefined;
       if (!ephemeral) throw new Error("the EVM ephemeral account is missing");
 
@@ -211,7 +216,9 @@ export class StockSettlementExecutor extends BasePhaseHandler {
         ? "there is no presigned swap to measure the top-up against"
         : balance < fill
           ? `the ephemeral holds ${balance}, below the ${fill} its swap left on it, so a top-up would cover more than the swap fell short by`
-          : null;
+          : new Big(shortfall.toString()).gt(new Big(target.toString()).mul(MAX_TOP_UP_SHARE))
+            ? `the swap fell short by ${shortfall} of the ${target} promised, more than a swap the API priced can`
+            : null;
     if (refusal) {
       logger.warn("STOCK_TOP_UP_REFUSED", { rampId: state.id, reason: refusal, shortfallRaw: shortfall.toString(), token });
       throw this.createReconciliationRequiredError(`StockSettlement: ${refusal}`);
