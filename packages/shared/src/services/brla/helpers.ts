@@ -147,3 +147,19 @@ export function selfCustodyWalletQualification(
     ...(counterpartyCountry !== "BR" && account.accountType === AveniaAccountType.COMPANY ? { isSameEconomicGroup: true } : {})
   };
 }
+
+/**
+ * Avenia's purpose code for "transfer between accounts of the same person (natural or legal)". It only
+ * exists in the table for payouts up to USD 50,000 (band UP_TO_50K): a larger payout quoted with it is
+ * refused with 400.
+ */
+export const AVENIA_SELF_TRANSFER_PURPOSE_CODE = "67995";
+
+/**
+ * Purpose code for a payout to the account holder's own wallet. Avenia treats an on-chain payout as
+ * international unless the wallet's counterpartyCountry is BR, and refuses the ticket of an
+ * international payout whose quote carries no outputPurposeCode. A domestic payout must carry none.
+ */
+export function payoutPurposeCode(qualification: Pick<AveniaWalletQualification, "counterpartyCountry">): string | undefined {
+  return qualification.counterpartyCountry === "BR" ? undefined : AVENIA_SELF_TRANSFER_PURPOSE_CODE;
+}

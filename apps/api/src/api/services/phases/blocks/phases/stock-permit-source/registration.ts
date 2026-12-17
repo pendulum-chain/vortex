@@ -1,14 +1,14 @@
-import { EvmClientManager, EvmToken, RampDirection } from "@vortexfi/shared";
+import { EvmClientManager, EvmToken, RampDirection, sanitizeRpcErrorMessage } from "@vortexfi/shared";
 import httpStatus from "http-status";
 import { Op, type Transaction } from "sequelize";
-import { erc20Abi, isAddress, parseUnits } from "viem";
+import { BaseError, erc20Abi, isAddress } from "viem";
 import sequelize from "../../../../../../config/database";
 import logger from "../../../../../../config/logger";
 import { RAMP_START_EXPIRATION_TIME_SECONDS } from "../../../../../../constants/constants";
 import RampState from "../../../../../../models/rampState.model";
 import { APIError } from "../../../../../errors/api-error";
 import { validateOfframpQuote } from "../../core/offramp-validation";
-import { isBaseUsdcRobinhoodRoute, STOCK_USDC_MIN_BUY } from "../../core/robinhood-stocks";
+import { isBaseUsdcRobinhoodRoute, isQuotedStockBuyAmount } from "../../core/robinhood-stocks";
 import type { RegisterCtx, RegistrationResult } from "../../core/types";
 import type { StockPermitSourceMetadata } from "./simulation";
 import { stockSourcePin } from "./source";
@@ -96,16 +96,16 @@ async function assertBuyerCanPay(
   readBalance: ReadUsdcBalance
 ): Promise<void> {
   const amountRaw = BigInt(ctx.metadata.amountRaw);
-  if (amountRaw < parseUnits(STOCK_USDC_MIN_BUY, 6) || amountRaw !== parseUnits(String(ctx.quote.inputAmount), 6)) {
+  if (!isQuotedStockBuyAmount(amountRaw, String(ctx.quote.inputAmount))) {
     throw new APIError({ isPublic: true, message: "This quote is invalid. Please request a new quote.", status: 400 });
   }
   let balance: bigint;
   try {
     balance = await readBalance(owner);
   } catch (error) {
-    logger.warn(
-      `StockPermitSource: USDC balance read failed at registration: ${error instanceof Error ? error.message : error}`
-    );
+    // A viem error's full message carries the RPC URL, and with it the provider key: log its short form only.
+    const reason = error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error);
+    logger.warn(`StockPermitSource: USDC balance read failed at registration: ${sanitizeRpcErrorMessage(reason)}`);
     return;
   }
   if (balance < amountRaw) {

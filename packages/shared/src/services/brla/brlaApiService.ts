@@ -352,6 +352,9 @@ export class BrlaApiService {
     if (quoteParams.blockchainSendMethod) {
       urlSearchParams.append("blockchainSendMethod", quoteParams.blockchainSendMethod);
     }
+    if (quoteParams.outputPurposeCode) {
+      urlSearchParams.append("outputPurposeCode", quoteParams.outputPurposeCode);
+    }
 
     const query = urlSearchParams.toString();
     const cacheKey = `payIn:${query}`;
@@ -410,7 +413,7 @@ export class BrlaApiService {
     quoteParams: OnchainSwapQuoteParams,
     options: { useCache?: boolean } = {}
   ): Promise<AveniaQuoteResponse> {
-    const query = new URLSearchParams({
+    const urlSearchParams = new URLSearchParams({
       blockchainSendMethod: BlockchainSendMethod.PERMIT,
       inputAmount: quoteParams.inputAmount,
       inputCurrency: quoteParams.inputCurrency, // Subtract from main account
@@ -419,7 +422,11 @@ export class BrlaApiService {
       outputCurrency: quoteParams.outputCurrency,
       outputPaymentMethod: quoteParams.outputPaymentMethod ?? AveniaPaymentMethod.POLYGON,
       outputThirdParty: String(false) // Fixed. We know it goes to our Moonbeam account.
-    }).toString();
+    });
+    if (quoteParams.outputPurposeCode) {
+      urlSearchParams.append("outputPurposeCode", quoteParams.outputPurposeCode);
+    }
+    const query = urlSearchParams.toString();
     const cacheKey = `onchainSwap:${query}`;
 
     if (options.useCache) {

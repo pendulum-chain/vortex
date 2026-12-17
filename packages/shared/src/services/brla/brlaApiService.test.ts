@@ -5,9 +5,11 @@ import logger from "../../logger";
 import { BrlaApiError, BrlaApiService } from "./brlaApiService";
 import { Endpoint } from "./mappings";
 import {
+  AveniaPaymentMethod,
   BrDocumentType,
   type BrKybLevel1Payload,
   type BrUboPayload,
+  BrlaCurrency,
   type KycLevel1Payload
 } from "./types";
 
@@ -596,5 +598,40 @@ describe("BrlaApiService.getAveniaPayinTicket", () => {
     await expect(service.getAveniaPayinTicket("ticket-1", "sub-1")).rejects.toThrow(
       "Invalid response from Avenia API for getAveniaPayinTicket"
     );
+  });
+});
+
+describe("BrlaApiService quotes for a payout abroad", () => {
+  const sentQuery = (sendRequest: ReturnType<typeof serviceWithMockedRequest>["sendRequest"]) =>
+    new URLSearchParams(String(sendRequest.mock.calls[0][2]));
+
+  it("sends outputPurposeCode on a pay-in quote only when one is given", async () => {
+    const quote = {
+      inputAmount: "100",
+      inputCurrency: BrlaCurrency.BRLA,
+      inputPaymentMethod: AveniaPaymentMethod.INTERNAL,
+      inputThirdParty: false,
+      outputCurrency: BrlaCurrency.BRLA,
+      outputPaymentMethod: AveniaPaymentMethod.BASE,
+      outputThirdParty: false
+    };
+    const domestic = serviceWithMockedRequest();
+    await domestic.service.createPayInQuote(quote);
+    expect(sentQuery(domestic.sendRequest).has("outputPurposeCode")).toBe(false);
+
+    const abroad = serviceWithMockedRequest();
+    await abroad.service.createPayInQuote({ ...quote, outputPurposeCode: "67995" });
+    expect(sentQuery(abroad.sendRequest).get("outputPurposeCode")).toBe("67995");
+  });
+
+  it("sends outputPurposeCode on an on-chain swap quote only when one is given", async () => {
+    const quote = { inputAmount: "100", inputCurrency: BrlaCurrency.BRLA, outputCurrency: BrlaCurrency.BRLA };
+    const domestic = serviceWithMockedRequest();
+    await domestic.service.createOnchainSwapQuote(quote);
+    expect(sentQuery(domestic.sendRequest).has("outputPurposeCode")).toBe(false);
+
+    const abroad = serviceWithMockedRequest();
+    await abroad.service.createOnchainSwapQuote({ ...quote, outputPurposeCode: "67995" });
+    expect(sentQuery(abroad.sendRequest).get("outputPurposeCode")).toBe("67995");
   });
 });

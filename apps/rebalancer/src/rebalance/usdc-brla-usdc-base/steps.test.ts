@@ -1,7 +1,10 @@
-import {describe, expect, test} from "bun:test";
+import {afterEach, describe, expect, mock, spyOn, test} from "bun:test";
+import {BrlaApiService} from "@vortexfi/shared";
+import Big from "big.js";
 import {createUsdcBaseRebalanceState, UsdcBaseRebalancePhase} from "../../services/stateManager.ts";
 import {NonceManager} from "../../utils/nonce.ts";
 import {
+  aveniaCreateSwapToUsdcBaseTicket,
   ensurePolygonBrlaAvailableForSquidSwap,
   recoverAveniaPolygonTransferFromBalance,
   recoverSquidUsdcOutputFromBaseBalance,
@@ -356,5 +359,41 @@ describe("sendNablaApproveAndSwap", () => {
     expect(sent).toHaveLength(1);
     expect(events).not.toContain("send:0xrouter");
     expect(events.some(event => event.startsWith("persist-swap"))).toBe(false);
+  });
+});
+
+describe("aveniaCreateSwapToUsdcBaseTicket", () => {
+  afterEach(() => mock.restore());
+
+  function avenia(countryTaxResidence: string) {
+    const createOnchainSwapQuote = mock(async () => ({outputAmount: "19.5", quoteToken: "quote-token"}));
+    const createOnchainSwapTicket = mock(async () => ({id: "ticket-1"}));
+    spyOn(BrlaApiService, "getInstance").mockReturnValue({
+      createOnchainSwapQuote,
+      createOnchainSwapTicket,
+      getMainAccountInfo: async () => ({
+        accountInfo: {accountType: "COMPANY", countryTaxResidence, fullName: "Example Company", name: ""}
+      })
+    } as never);
+    return {createOnchainSwapQuote, createOnchainSwapTicket};
+  }
+
+  test("quotes a payout to the company's wallet in Brazil without a purpose code", async () => {
+    const {createOnchainSwapQuote} = avenia("BRA");
+
+    await aveniaCreateSwapToUsdcBaseTicket(new Big(100), "0x00000000000000000000000000000000000000bb");
+    expect(createOnchainSwapQuote).toHaveBeenCalledWith(expect.objectContaining({outputPurposeCode: undefined}));
+  });
+
+  test("quotes a payout abroad with the same-person purpose code Avenia requires, and qualifies the wallet", async () => {
+    const {createOnchainSwapQuote, createOnchainSwapTicket} = avenia("GBR");
+
+    await aveniaCreateSwapToUsdcBaseTicket(new Big(100), "0x00000000000000000000000000000000000000bb");
+    expect(createOnchainSwapQuote).toHaveBeenCalledWith(expect.objectContaining({outputPurposeCode: "67995"}));
+    expect(createOnchainSwapTicket).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ticketBlockchainOutput: expect.objectContaining({counterpartyCountry: "GB", isSameEconomicGroup: true, isSelfCustody: true})
+      })
+    );
   });
 });

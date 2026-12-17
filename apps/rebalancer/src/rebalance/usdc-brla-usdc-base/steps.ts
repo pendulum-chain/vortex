@@ -16,6 +16,7 @@ import {
   getStatusAxelarScan,
   multiplyByPowerOfTen,
   Networks,
+  payoutPurposeCode,
   selfCustodyWalletQualification
 } from "@vortexfi/shared";
 import Big from "big.js";
@@ -642,12 +643,15 @@ export async function aveniaTransferBrlaToPolygon(brlaAmountDecimal: Big): Promi
   console.log(`Requesting Avenia to transfer ${brlaAmountDecimal.toFixed(4)} BRLA from internal balance to Polygon...`);
 
   const brlaApiService = BrlaApiService.getInstance();
+  // Read before quoting: a wallet outside Brazil makes the payout international, which needs a purpose code on the quote.
+  const walletQualification = await ownWalletQualification(brlaApiService);
 
   const quote = await brlaApiService.createOnchainSwapQuote({
     inputAmount: brlaAmountDecimal.toFixed(4, 0),
     inputCurrency: BrlaCurrency.BRLA,
     outputCurrency: BrlaCurrency.BRLA,
-    outputPaymentMethod: AveniaPaymentMethod.POLYGON
+    outputPaymentMethod: AveniaPaymentMethod.POLYGON,
+    outputPurposeCode: payoutPurposeCode(walletQualification)
   });
 
   const { walletClient: polygonWalletClient } = getPolygonEvmClients();
@@ -658,7 +662,7 @@ export async function aveniaTransferBrlaToPolygon(brlaAmountDecimal: Big): Promi
     ticketBlockchainOutput: {
       walletAddress: polygonAddress,
       walletChain: AveniaPaymentMethod.POLYGON,
-      ...(await ownWalletQualification(brlaApiService))
+      ...walletQualification
     }
   });
   console.log(`Avenia transfer ticket created: ${ticket.id}`);
@@ -936,12 +940,15 @@ export async function aveniaCreateSwapToUsdcBaseTicket(
   console.log(`Creating Avenia swap ticket: BRLA -> USDC on Base for ${brlaAmountDecimal.toFixed(4)} BRLA...`);
 
   const brlaApiService = BrlaApiService.getInstance();
+  // Read before quoting: a wallet outside Brazil makes the payout international, which needs a purpose code on the quote.
+  const walletQualification = await ownWalletQualification(brlaApiService);
 
   const quote = await brlaApiService.createOnchainSwapQuote({
     inputAmount: brlaAmountDecimal.toFixed(4, 0),
     inputCurrency: BrlaCurrency.BRLA,
     outputCurrency: BrlaCurrency.USDC,
-    outputPaymentMethod: AveniaPaymentMethod.BASE
+    outputPaymentMethod: AveniaPaymentMethod.BASE,
+    outputPurposeCode: payoutPurposeCode(walletQualification)
   });
 
   const ticket = await brlaApiService.createOnchainSwapTicket({
@@ -949,7 +956,7 @@ export async function aveniaCreateSwapToUsdcBaseTicket(
     ticketBlockchainOutput: {
       walletAddress: baseReceiverAddress,
       walletChain: AveniaPaymentMethod.BASE,
-      ...(await ownWalletQualification(brlaApiService))
+      ...walletQualification
     }
   });
   console.log(`Avenia swap ticket created: ${ticket.id}`);
