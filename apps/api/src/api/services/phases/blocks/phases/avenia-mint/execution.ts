@@ -17,6 +17,7 @@ import {
   multiplyByPowerOfTen,
   Networks,
   RampPhase,
+  selfCustodyWalletQualification,
   waitUntilTrueWithTimeout
 } from "@vortexfi/shared";
 import Big from "big.js";
@@ -226,6 +227,14 @@ export class BrlaOnrampMintExecutor extends BasePhaseHandler {
         : new Error(`Error checking Avenia balance: ${error}`);
     }
 
+    // Avenia rejects a payout to a raw wallet address unless the ticket says who owns the wallet. Read
+    // outside the financial operation: a failure there would leave the attempt "unknown" for manual review.
+    const subaccount = await abortableCall(signal, () => brlaApiService.subaccountInfo(aveniaSubAccountId));
+    if (!subaccount?.accountInfo) {
+      throw this.createRecoverableError(`BrlaOnrampMintExecutor: No Avenia account info for subaccount ${aveniaSubAccountId}`);
+    }
+    const walletQualification = selfCustodyWalletQualification(subaccount.accountInfo);
+
     const operationResult = await this.runFinancialOperation(state, {
       attemptClass: MINT_TICKET_ATTEMPT_CLASS,
       externalId: result => result.ticketId,
@@ -251,7 +260,8 @@ export class BrlaOnrampMintExecutor extends BasePhaseHandler {
               quoteToken: aveniaQuote.quoteToken,
               ticketBlockchainOutput: {
                 walletAddress: state.state.evmEphemeralAddress,
-                walletChain: paymentMethod
+                walletChain: paymentMethod,
+                ...walletQualification
               }
             },
             aveniaSubAccountId

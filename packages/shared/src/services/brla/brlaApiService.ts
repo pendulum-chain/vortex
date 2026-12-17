@@ -588,6 +588,11 @@ export class BrlaApiService {
     return await this.sendRequest(Endpoint.Balances, "GET");
   }
 
+  /** Account info of the main (API key owner) account, as subaccountInfo gives it for a subaccount. */
+  public async getMainAccountInfo(): Promise<AveniaAccountInfoResponse | undefined> {
+    return await this.sendRequest(Endpoint.AccountInfo, "GET");
+  }
+
   public async getAveniaPayoutTicket(ticketId: string, subAccountId: string): Promise<AveniaPayoutTicket> {
     const query = `subAccountId=${encodeURIComponent(subAccountId)}`;
     const aveniaTicketsQueryResponse = await this.sendRequest(Endpoint.Tickets, "GET", query, undefined, ticketId);
