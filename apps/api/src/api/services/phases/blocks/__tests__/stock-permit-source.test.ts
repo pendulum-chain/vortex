@@ -833,4 +833,18 @@ describe("StockPermitSource registration of a Base USDC buy", () => {
     ).toEqual({ facts: { owner: owner.address } });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("rpc down"));
   });
+
+  it("logs a failed balance read without the RPC URL, which carries the provider key", async () => {
+    const warn = spyOn(logger, "warn");
+    const secretUrl = "https://base.rpc.example/key-0123456789abcdef";
+
+    await registerBuy({
+      readBalance: async () => {
+        throw new HttpRequestError({ status: 503, url: secretUrl });
+      }
+    });
+    const logged = String(warn.mock.calls.at(-1)?.[0]);
+    expect(logged).toContain("HTTP request failed");
+    expect(logged).not.toContain("key-0123456789abcdef");
+  });
 });
