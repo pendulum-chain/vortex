@@ -79,6 +79,8 @@ export interface PayInQuoteParams {
   inputThirdParty: boolean;
   outputThirdParty: boolean;
   subAccountId?: string;
+  /** Required by Avenia when the payout wallet's counterpartyCountry is not BR. See payoutPurposeCode(). */
+  outputPurposeCode?: string;
 }
 
 export enum BlockchainSendMethod {
@@ -99,6 +101,8 @@ export interface OnchainSwapQuoteParams {
   inputAmount: string;
   outputCurrency: BrlaCurrency;
   outputPaymentMethod?: AveniaPaymentMethod;
+  /** Required by Avenia when the payout wallet's counterpartyCountry is not BR. See payoutPurposeCode(). */
+  outputPurposeCode?: string;
 }
 
 export enum AveniaTicketStatus {
@@ -146,16 +150,37 @@ export enum AveniaFeeType {
   OUT = "Out Fee"
 }
 
+/**
+ * Who owns a raw wallet address a ticket pays out to. Avenia rejects a blockchain-output ticket to a
+ * raw walletAddress without it ("... is required for a complete qualification"). Not accepted with
+ * beneficiaryWalletId: a registered wallet carries its own qualification.
+ * See https://integration-guide.avenia.io/docs/Operations/internationalTransfers ("Wallet Qualification").
+ */
+export interface AveniaWalletQualification {
+  /** true when the counterparty holds the wallet's keys itself, false when an institution does. */
+  isSelfCustody: boolean;
+  /** Owner of the wallet, at most 100 characters. */
+  counterpartyName: string;
+  /** ISO 3166-1 alpha-2. BR makes the transfer domestic. */
+  counterpartyCountry: string;
+  /** Institution holding the keys. Only when isSelfCustody is false. */
+  custodianName?: string;
+  /** Only when counterpartyCountry is not BR, and only true for a company counterparty. */
+  isSameEconomicGroup?: boolean;
+}
+
+export type AveniaWalletAddressOutput = {
+  walletChain: string;
+  walletAddress: string;
+} & AveniaWalletQualification;
+
 export interface PixInputTicketPayload {
   quoteToken: string;
   ticketBrlPixInput?: {
     additionalData: string;
   };
   ticketBlockchainOutput:
-    | {
-        walletChain: string;
-        walletAddress: string;
-      }
+    | AveniaWalletAddressOutput
     | {
         beneficiaryWalletId: string;
       };
@@ -191,10 +216,7 @@ export interface PixOutputTicketPayload {
 
 export interface OnchainSwapTicketPayload {
   quoteToken: string;
-  ticketBlockchainOutput: {
-    walletChain: string;
-    walletAddress: string;
-  };
+  ticketBlockchainOutput: AveniaWalletAddressOutput;
 }
 
 export interface AveniaPayoutTicket extends BaseTicket {

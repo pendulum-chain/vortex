@@ -156,6 +156,9 @@ export class FakeBrla {
   subaccountEvmWallet = "0x7ba99e99bc669b3508aff9cc0a898e869459f877";
   /** KYC state served in subaccountInfo().accountInfo; production gates ramps on CONFIRMED. */
   identityStatus: "NOT-IDENTIFIED" | "CONFIRMED" = "CONFIRMED";
+  /** Holder name and alpha-3 tax residence served in subaccountInfo().accountInfo. */
+  accountHolderName = "TEST USER";
+  countryTaxResidence = "BRA";
   /**
    * Internal Avenia subaccount balances served by getAccountBalance; script per test.
    * Numbers here for ergonomic scripting — the wire (and the fake's response) carries
@@ -173,21 +176,27 @@ export class FakeBrla {
   /** Called after createPixOutputTicket succeeds; use it to apply the on-chain mint effect. */
   onPixOutputTicket?: (ticket: { id: string; walletAddress?: string }) => void;
   readonly pixInputTickets: Array<{ id: string; brCode: string }> = [];
-  readonly pixOutputTickets: Array<{ id: string }> = [];
+  readonly pixOutputTickets: Array<{ id: string; ticketBlockchainOutput?: Record<string, unknown> }> = [];
   /** The BRL amount of every payout quote requested. */
   readonly payoutQuoteAmounts: string[] = [];
+  /** The parameters of every pay-in quote, by the quote token issued for it. */
+  readonly payInQuotes = new Map<string, { inputAmount: string; outputPurposeCode?: string }>();
   private counter = 0;
 
   private readonly impl = {
-    createPayInQuote: async (quoteParams: { inputAmount: string }) => ({
-      appliedFees: [],
-      basePrice: "1",
-      inputAmount: quoteParams.inputAmount,
-      inputCurrency: "BRL",
-      inputPaymentMethod: "PIX",
-      outputAmount: (Number(quoteParams.inputAmount) * this.payInRate).toString(),
-      quoteToken: `payin-quote-token-${++this.counter}`
-    }),
+    createPayInQuote: async (quoteParams: { inputAmount: string; outputPurposeCode?: string }) => {
+      const quoteToken = `payin-quote-token-${++this.counter}`;
+      this.payInQuotes.set(quoteToken, quoteParams);
+      return {
+        appliedFees: [],
+        basePrice: "1",
+        inputAmount: quoteParams.inputAmount,
+        inputCurrency: "BRL",
+        inputPaymentMethod: "PIX",
+        outputAmount: (Number(quoteParams.inputAmount) * this.payInRate).toString(),
+        quoteToken
+      };
+    },
     createPayOutQuote: async (quoteParams: { outputAmount: string }) => {
       this.payoutQuoteAmounts.push(quoteParams.outputAmount);
       this.onPayOutQuote?.();
@@ -210,8 +219,38 @@ export class FakeBrla {
       this.pixInputTickets.push(ticket);
       return ticket;
     },
-    createPixOutputTicket: async (payload?: { ticketBlockchainOutput?: { walletAddress?: string } }) => {
-      const ticket = { id: `pix-out-${++this.counter}` };
+    createPixOutputTicket: async (payload?: {
+      quoteToken?: string;
+      ticketBlockchainOutput?: Record<string, unknown> & { walletAddress?: string };
+    }) => {
+      const output = payload?.ticketBlockchainOutput;
+      // Like Avenia: a payout to a raw wallet address must carry the wallet qualification.
+      if (output?.walletAddress) {
+        const missing = ["isSelfCustody", "counterpartyName", "counterpartyCountry"].find(
+          field => output[field] === undefined || output[field] === ""
+        );
+        if (missing) {
+          throw new BrlaApiError({
+            endpoint: "/v2/account/tickets",
+            method: "POST",
+            responseBody: JSON.stringify({
+              error: `InvalidFieldError: ticketBlockchainOutput.${missing} is invalid`,
+              extraInfo: `${missing} is required for a complete qualification`
+            }),
+            status: 400
+          });
+        }
+        // Like Avenia: a payout to a wallet outside Brazil is international and needs a purpose code on its quote.
+        if (output.counterpartyCountry !== "BR" && !this.payInQuotes.get(payload?.quoteToken ?? "")?.outputPurposeCode) {
+          throw new BrlaApiError({
+            endpoint: "/v2/account/tickets",
+            method: "POST",
+            responseBody: JSON.stringify({ error: "outputPurposeCode is required for an international payout" }),
+            status: 400
+          });
+        }
+      }
+      const ticket = { id: `pix-out-${++this.counter}`, ticketBlockchainOutput: output };
       this.pixOutputTickets.push(ticket);
       this.onPixOutputTicket?.({ id: ticket.id, walletAddress: payload?.ticketBlockchainOutput?.walletAddress });
       return ticket;
@@ -260,7 +299,13 @@ export class FakeBrla {
       }
     }),
     subaccountInfo: async () => ({
-      accountInfo: { identityStatus: this.identityStatus },
+      accountInfo: {
+        accountType: "INDIVIDUAL",
+        countryTaxResidence: this.countryTaxResidence,
+        fullName: this.accountHolderName,
+        identityStatus: this.identityStatus,
+        name: this.accountHolderName
+      },
       brCode: "test-brcode",
       createdAt: new Date().toISOString(),
       id: this.subaccountId,

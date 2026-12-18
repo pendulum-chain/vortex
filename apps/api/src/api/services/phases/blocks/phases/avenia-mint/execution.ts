@@ -16,6 +16,7 @@ import {
   getEvmTokenBalance,
   multiplyByPowerOfTen,
   Networks,
+  type PayInQuoteParams,
   RampPhase,
   waitUntilTrueWithTimeout
 } from "@vortexfi/shared";
@@ -35,6 +36,7 @@ import { abortableCall, throwIfAborted } from "../../core/cancellation";
 import { getBlockMetadata, getBlockState } from "../../core/metadata";
 import { isAnchorMockingEnabled } from "../anchor-test-mode";
 import { syncAveniaOnHoldState } from "./on-hold";
+import { resolveMintPayout } from "./payout";
 import { AveniaMintContext, type AveniaMintMetadata } from "./simulation";
 import type { AveniaMintPreparation } from "./transactions";
 
@@ -226,22 +228,33 @@ export class BrlaOnrampMintExecutor extends BasePhaseHandler {
         : new Error(`Error checking Avenia balance: ${error}`);
     }
 
+    const payInQuote: PayInQuoteParams = {
+      blockchainSendMethod: BlockchainSendMethod.PERMIT,
+      inputAmount: Big(metadata.mint.outputAmountDecimal).toFixed(2, 0),
+      inputCurrency: BrlaCurrency.BRLA,
+      inputPaymentMethod: AveniaPaymentMethod.INTERNAL,
+      inputThirdParty: false,
+      outputCurrency: BrlaCurrency.BRLA,
+      outputPaymentMethod: paymentMethod,
+      outputThirdParty: false,
+      subAccountId: aveniaSubAccountId
+    };
+    // Avenia rejects a payout to a raw wallet address unless the ticket says who owns the wallet, and one abroad
+    // unless the quote carries a purpose code. Resolved outside the financial operation: a failure there would
+    // leave the attempt "unknown" for manual review.
+    const { outputPurposeCode, walletQualification } = await resolveMintPayout(
+      brlaApiService,
+      aveniaSubAccountId,
+      payInQuote,
+      signal
+    );
+
     const operationResult = await this.runFinancialOperation(state, {
       attemptClass: MINT_TICKET_ATTEMPT_CLASS,
       externalId: result => result.ticketId,
       perform: async () => {
         const aveniaQuote = await abortableCall(signal, () =>
-          brlaApiService.createPayInQuote({
-            blockchainSendMethod: BlockchainSendMethod.PERMIT,
-            inputAmount: Big(metadata.mint.outputAmountDecimal).toFixed(2, 0),
-            inputCurrency: BrlaCurrency.BRLA,
-            inputPaymentMethod: AveniaPaymentMethod.INTERNAL,
-            inputThirdParty: false,
-            outputCurrency: BrlaCurrency.BRLA,
-            outputPaymentMethod: paymentMethod,
-            outputThirdParty: false,
-            subAccountId: aveniaSubAccountId
-          })
+          brlaApiService.createPayInQuote({ ...payInQuote, outputPurposeCode })
         );
         const expectedAmountReceived = multiplyByPowerOfTen(new Big(aveniaQuote.outputAmount), tokenDecimals).toFixed(0, 0);
         throwIfAborted(signal);
@@ -251,7 +264,8 @@ export class BrlaOnrampMintExecutor extends BasePhaseHandler {
               quoteToken: aveniaQuote.quoteToken,
               ticketBlockchainOutput: {
                 walletAddress: state.state.evmEphemeralAddress,
-                walletChain: paymentMethod
+                walletChain: paymentMethod,
+                ...walletQualification
               }
             },
             aveniaSubAccountId

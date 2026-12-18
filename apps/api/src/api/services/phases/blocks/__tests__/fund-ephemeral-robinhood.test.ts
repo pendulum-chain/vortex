@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { EvmClientManager, EvmToken, FiatToken, multiplyByPowerOfTen, Networks, RampDirection } from "@vortexfi/shared";
+import {
+  EvmClientManager,
+  EvmToken,
+  FiatToken,
+  multiplyByPowerOfTen,
+  Networks,
+  RampDirection,
+  RELAY_BASE_USDC_ADDRESS
+} from "@vortexfi/shared";
 import {
   BASE_EPHEMERAL_STARTING_BALANCE_UNITS,
   POLYGON_EPHEMERAL_STARTING_BALANCE_UNITS
 } from "../../../../../constants/constants";
 import QuoteTicket from "../../../../../models/quoteTicket.model";
-import { RecoverablePhaseError, UnrecoverablePhaseError } from "../../../../errors/phase-error";
+import { ReconciliationRequiredPhaseError, RecoverablePhaseError, UnrecoverablePhaseError } from "../../../../errors/phase-error";
 import { LEGACY_DESTINATION_EVM_FUNDING_AMOUNTS } from "../core/destination-funding";
 import { ROBINHOOD_STOCKS } from "../core/robinhood-stocks";
 import { FundEphemeralExecutor } from "../phases/fund-ephemeral/execution";
@@ -37,6 +45,7 @@ async function run({
   funded = [],
   gasQuoteNetwork,
   plan = {},
+  quoteFields = {},
   rampType,
   source,
   stateFields = {},
@@ -49,6 +58,7 @@ async function run({
   funded?: Array<[string, string, bigint]>;
   gasQuoteNetwork?: string;
   plan?: Record<string, bigint>;
+  quoteFields?: Record<string, unknown>;
   rampType: RampDirection;
   source?: Record<string, unknown>;
   stateFields?: Record<string, unknown>;
@@ -65,7 +75,8 @@ async function run({
         request: {}
       }
     },
-    outputCurrency: FiatToken.BRL
+    outputCurrency: FiatToken.BRL,
+    ...quoteFields
   } as never);
   spyOn(EvmClientManager, "getInstance").mockReturnValue({
     getClient: (network: string) => ({
@@ -306,6 +317,78 @@ describe("FundEphemeral checks a stock seller before it spends", () => {
       ).rejects.toBeInstanceOf(UnrecoverablePhaseError);
       expect(funded).toEqual([]);
     });
+  });
+});
+
+describe("FundEphemeral checks a Base USDC stock buy against its quote before it spends", () => {
+  const OWNER = "0x00000000000000000000000000000000000000aa";
+  const QUOTED = 100_000_000n;
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+  const buy = (amountRaw: bigint, fields: Record<string, unknown> = {}) => ({
+    blockNetwork: Networks.Base,
+    quoteFields: {
+      from: Networks.Base,
+      inputAmount: "100",
+      inputCurrency: EvmToken.USDC,
+      outputCurrency: EvmToken.NVDA,
+      rampType: RampDirection.BUY,
+      to: Networks.Robinhood
+    },
+    rampType: RampDirection.BUY,
+    source: { stockPermitSource: { amountRaw: amountRaw.toString(), network: Networks.Base, token: EvmToken.USDC } },
+    stateFields: { blockState: { stockPermitSource: { amountRaw: amountRaw.toString(), owner: OWNER, token: EvmToken.USDC, ...fields } } },
+    to: Networks.Robinhood,
+    unsignedTxs: [
+      {
+        phase: "stockPermitTransfer",
+        signer: OWNER,
+        txData: {
+          domain: { chainId: 8453, verifyingContract: RELAY_BASE_USDC_ADDRESS },
+          message: { deadline: String(nowSeconds() + 3600), nonce: "0", owner: OWNER, spender: EPHEMERAL, value: amountRaw.toString() },
+          primaryType: "Permit",
+          types: { Permit: [] }
+        }
+      }
+    ]
+  });
+  const holding = (balance: bigint, reads: unknown[]) => () => ({
+    readContract: async (params: unknown) => {
+      reads.push(params);
+      return balance;
+    }
+  });
+
+  it("goes on to the wallet check when the permit moves the quoted USDC", async () => {
+    const reads: unknown[] = [];
+    const funded: Array<[string, string, bigint]> = [];
+
+    await expect(run({ ...buy(QUOTED), client: holding(0n, reads), funded })).rejects.toBeInstanceOf(RecoverablePhaseError);
+    expect(reads).toHaveLength(1);
+    expect(funded).toEqual([]);
+  });
+
+  it.each([
+    ["moves no USDC", 0n],
+    ["moves less than the quote", QUOTED - 1n],
+    ["moves more than the quote", QUOTED + 1n]
+  ])("ends a buy registered before the registration check whose permit %s, before any read or gas", async (_label, amountRaw) => {
+    const reads: unknown[] = [];
+    const funded: Array<[string, string, bigint]> = [];
+
+    await expect(run({ ...buy(amountRaw), client: holding(QUOTED, reads), funded })).rejects.toBeInstanceOf(
+      UnrecoverablePhaseError
+    );
+    expect(reads).toEqual([]);
+    expect(funded).toEqual([]);
+  });
+
+  it("pauses for an operator instead when the buyer was asked for a direct transfer, which may already have arrived", async () => {
+    const funded: Array<[string, string, bigint]> = [];
+
+    await expect(
+      run({ ...buy(0n, { isNoPermitFallback: true }), client: holding(QUOTED, []), funded })
+    ).rejects.toBeInstanceOf(ReconciliationRequiredPhaseError);
+    expect(funded).toEqual([]);
   });
 });
 

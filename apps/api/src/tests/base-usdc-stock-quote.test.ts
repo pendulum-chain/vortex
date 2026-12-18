@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { EvmToken, Networks, RampDirection } from "@vortexfi/shared";
+import { EvmToken, Networks, RampDirection, RELAY_BASE_USDC_ADDRESS } from "@vortexfi/shared";
 import Big from "big.js";
+import { parseUnits } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { priceFeedService } from "../api/services/priceFeed.service";
 import sequelize from "../config/database";
@@ -175,8 +176,16 @@ describe("Base native USDC stock contract", () => {
     const r = await register(sell, owner, { walletAddress: owner.toLowerCase(), destinationAddress: owner });
     expect(r.status, await r.clone().text()).toBeLessThan(300);
   });
+  it("refuses a USDC buy from a wallet holding less than the quoted USDC", async () => {
+    const owner = privateKeyToAccount(generatePrivateKey()).address;
+    world.evm.setErc20Balance(Networks.Base, RELAY_BASE_USDC_ADDRESS, owner, parseUnits(buy.inputAmount, 6) - 1n);
+    const r = await register(buy, owner, { walletAddress: owner, destinationAddress: owner });
+    expect(r.status).toBe(400);
+    expect(await r.text()).toContain("The wallet holds less USDC than this order needs.");
+  });
   it("registers a wallet-bound USDC buy without a fiat identity", async () => {
     const owner = privateKeyToAccount(generatePrivateKey()).address;
+    world.evm.setErc20Balance(Networks.Base, RELAY_BASE_USDC_ADDRESS, owner, parseUnits(buy.inputAmount, 6));
     const r = await register(buy, owner, { walletAddress: owner, destinationAddress: owner });
     expect(r.status, await r.clone().text()).toBeLessThan(300);
     const ramp = await r.json();

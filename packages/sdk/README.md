@@ -159,7 +159,8 @@ Deferred mode skips only the SDK's registration-time balance pre-flight. Fund th
 transactions, then update and start the ramp before its registration window expires. The
 backend still checks the source balance before moving funds or consuming a single-use
 permit. This setting is an integration sequencing option, not an account authorization or
-backend balance-check bypass.
+backend balance-check bypass. Base USDC stock buys cannot be deferred: the backend refuses
+their registration while the wallet holds less than the quoted USDC.
 
 ## Core Features
 - **Ephemerals abstracted**: No need to keep track of the ephemeral accounts used in the ramp process. If `storeEphemeralKeys` is enabled, keys are stored in a JSON file in Node.js or plain browser `localStorage`. Browser storage is intentionally prototype-grade and should be used only on a tightly controlled origin; disabling it also disables the SDK's recovery backup. Integrations that need custom persistence (encryption, a KMS, a backend vault) can configure `storeEphemeralKeysCallback` instead.

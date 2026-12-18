@@ -19,7 +19,8 @@ import { stockSettlementRouterAbi } from "../phases/stock-settlement/contract";
 import {
   simulateStockSettlement,
   StockSettlementContext,
-  type StockSettlementMetadata
+  type StockSettlementMetadata,
+  stockSettlementSubsidyCeilingUsd
 } from "../phases/stock-settlement/simulation";
 import { prepareStockSettlementTxs } from "../phases/stock-settlement/transactions";
 import { UNISWAP_APPROVE_GAS_LIMIT, UNISWAP_SWAP_GAS_LIMIT } from "../phases/uniswap-v3-fixed-swap/contract";
@@ -216,6 +217,59 @@ describe("StockSettlementExecutor", () => {
     });
 
     expect(chain.sends).toEqual([]);
+  });
+
+  describe("with a persisted cap no quote computes", () => {
+    beforeEach(() => {
+      spyOn(QuoteTicket, "findByPk").mockResolvedValue({
+        metadata: { blocks: { [StockSettlementContext.key]: { ...metadata, maxSubsidyUsd: "999999.000000" } } }
+      } as never);
+    });
+
+    it("pays nothing when the swap fell short by more than one the API priced can", async () => {
+      const warn = spyOn(logger, "warn");
+      const fill = TARGET / 1000n;
+      const { chain, executor } = fakeChain({ ephemeralStock: fill, fundingStock: TARGET });
+
+      await expect(executor.execute(rampState())).rejects.toMatchObject({
+        message: `StockSettlement: the swap fell short by ${TARGET - fill} of the ${TARGET} promised, more than a swap the API priced can`,
+        name: "ReconciliationRequiredPhaseError"
+      });
+
+      expect(chain.sends).toEqual([]);
+      expect(subsidyRows).toEqual([]);
+      expect(journal.rows.get("stock-settlement-top-up")).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith("STOCK_TOP_UP_REFUSED", expect.objectContaining({ rampId: "ramp-1", token: NVDA }));
+    });
+
+    it("still tops up a shortfall of twice the swap's hard margin", async () => {
+      const shortfall = TARGET / 10n;
+      const { chain, executor } = fakeChain({ ephemeralStock: TARGET - shortfall, fundingStock: shortfall });
+
+      await executor.execute(rampState());
+
+      expect(decodeFunctionData({ abi: erc20Abi, data: chain.sends[0].data }).args).toEqual([ephemeral, shortfall]);
+    });
+
+    it("holds the cap to the largest one a quote can compute", async () => {
+      const warn = spyOn(logger, "warn");
+      const ceiling = stockSettlementSubsidyCeilingUsd().toFixed(2);
+      const { chain, executor } = fakeChain({
+        fundingStock: SHORTFALL,
+        overrides: { readStockPriceUsd: async () => new Big(ceiling).mul(101) }
+      });
+
+      await expect(executor.execute(rampState())).rejects.toMatchObject({
+        message: expect.stringContaining(`above the ${ceiling} USD cap`),
+        name: "ReconciliationRequiredPhaseError"
+      });
+
+      expect(chain.sends).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(
+        "STOCK_SETTLEMENT_SUBSIDY_CAP_EXCEEDED",
+        expect.objectContaining({ maxSubsidyUsd: ceiling, token: NVDA })
+      );
+    });
   });
 
   it("retries without sending while the swap's receipt is not available", async () => {

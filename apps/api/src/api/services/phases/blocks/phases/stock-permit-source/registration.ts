@@ -1,14 +1,17 @@
+import { EvmClientManager, EvmToken, RampDirection, sanitizeRpcErrorMessage } from "@vortexfi/shared";
 import httpStatus from "http-status";
 import { Op, type Transaction } from "sequelize";
-import { isAddress } from "viem";
+import { BaseError, erc20Abi, isAddress } from "viem";
 import sequelize from "../../../../../../config/database";
+import logger from "../../../../../../config/logger";
 import { RAMP_START_EXPIRATION_TIME_SECONDS } from "../../../../../../constants/constants";
 import RampState from "../../../../../../models/rampState.model";
 import { APIError } from "../../../../../errors/api-error";
 import { validateOfframpQuote } from "../../core/offramp-validation";
-import { isBaseUsdcRobinhoodRoute } from "../../core/robinhood-stocks";
+import { isBaseUsdcRobinhoodRoute, isQuotedStockBuyAmount } from "../../core/robinhood-stocks";
 import type { RegisterCtx, RegistrationResult } from "../../core/types";
 import type { StockPermitSourceMetadata } from "./simulation";
+import { stockSourcePin } from "./source";
 
 export interface StockPermitSourceRegistrationInput extends Record<string, unknown> {
   walletAddress?: string;
@@ -73,8 +76,46 @@ function countStartedFailedStockSales(userId: string, transaction?: Transaction)
   });
 }
 
+export type ReadUsdcBalance = (owner: `0x${string}`) => Promise<bigint>;
+
+function readBaseUsdcBalance(owner: `0x${string}`): Promise<bigint> {
+  const { address, network } = stockSourcePin(EvmToken.USDC);
+  return EvmClientManager.getInstance()
+    .getClient(network)
+    .readContract({ abi: erc20Abi, address, args: [owner], functionName: "balanceOf" });
+}
+
+/**
+ * The buyer's permit moves exactly this amount, so it must be the quoted input and at least the buy minimum, and the
+ * wallet must already hold it. A balance that cannot be read lets registration through: `fundEphemeral` checks again
+ * before any gas is spent.
+ */
+async function assertBuyerCanPay(
+  ctx: RegisterCtx<StockPermitSourceMetadata, StockPermitSourceRegistrationInput>,
+  owner: `0x${string}`,
+  readBalance: ReadUsdcBalance
+): Promise<void> {
+  const amountRaw = BigInt(ctx.metadata.amountRaw);
+  if (!isQuotedStockBuyAmount(amountRaw, String(ctx.quote.inputAmount))) {
+    throw new APIError({ isPublic: true, message: "This quote is invalid. Please request a new quote.", status: 400 });
+  }
+  let balance: bigint;
+  try {
+    balance = await readBalance(owner);
+  } catch (error) {
+    // A viem error's full message carries the RPC URL, and with it the provider key: log its short form only.
+    const reason = error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error);
+    logger.warn(`StockPermitSource: USDC balance read failed at registration: ${sanitizeRpcErrorMessage(reason)}`);
+    return;
+  }
+  if (balance < amountRaw) {
+    throw new APIError({ isPublic: true, message: "The wallet holds less USDC than this order needs.", status: 400 });
+  }
+}
+
 export async function registerStockPermitSource(
-  ctx: RegisterCtx<StockPermitSourceMetadata, StockPermitSourceRegistrationInput>
+  ctx: RegisterCtx<StockPermitSourceMetadata, StockPermitSourceRegistrationInput>,
+  readBalance: ReadUsdcBalance = readBaseUsdcBalance
 ): Promise<RegistrationResult<StockPermitSourceRegistrationFacts, StockPermitSourceMetadata>> {
   const { walletAddress } = ctx.input;
   if (!walletAddress) {
@@ -86,6 +127,9 @@ export async function registerStockPermitSource(
   if (isBaseUsdcRobinhoodRoute(ctx.quote)) {
     if (walletAddress.toLowerCase() !== ctx.input.destinationAddress?.toLowerCase()) {
       throw new APIError({ message: "Stock USDC funding and delivery must use the same wallet", status: 400 });
+    }
+    if (ctx.quote.rampType === RampDirection.BUY) {
+      await assertBuyerCanPay(ctx, walletAddress as `0x${string}`, readBalance);
     }
   } else {
     validateOfframpQuote(ctx.quote as Parameters<typeof validateOfframpQuote>[0], [...ctx.signingAccounts], {
